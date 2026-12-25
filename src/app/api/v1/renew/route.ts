@@ -37,9 +37,24 @@ export async function POST(req: Request) {
       );
     }
 
+    const db = getDb();
+    const partnerRef = db.collection("alwaadi_partners").doc(partner.id);
+
     // Strict package whitelist check (only 1, 3, 7, 9 are allowed)
     const approvedPkg = getApprovedPackage(categoryId);
     if (!approvedPkg) {
+      await db.collection("alwaadi_transactions").add({
+        requestId: idempotencyKey || "",
+        type: "renewal",
+        partnerId: partner.id,
+        partnerName: partner.name,
+        cardNumber,
+        categoryId,
+        categoryName: "باقة غير معتمدة",
+        status: "failed",
+        errorMessage: "كود الباقة غير معتمد. الأكواد المسموحة فقط: 1، 3، 7، 9.",
+        createdAt: new Date().toISOString(),
+      }).catch(() => null);
       return NextResponse.json(
         {
           success: false,
@@ -60,7 +75,7 @@ export async function POST(req: Request) {
           {
             success: false,
             code: "INSUFFICIENT_BALANCE",
-            message: `رصيدكم لدى المزود غير كافٍ. الرصيد الحالي: ${partner.balance} والمطلوب: ${partnerPrice}.`,
+            message: "رصيدكم غير كافٍ",
           },
           { status: 402 }
         );
@@ -107,8 +122,6 @@ export async function POST(req: Request) {
       );
     }
 
-    const db = getDb();
-    const partnerRef = db.collection("alwaadi_partners").doc(partner.id);
     const idemDocId = `${partner.id}_${idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
     const txRef = db.collection("alwaadi_transactions").doc(idemDocId);
 
@@ -131,11 +144,23 @@ export async function POST(req: Request) {
 
       const currentBalance = Number(pData.balance || 0);
       if (currentBalance < partnerPrice) {
-        throw new ApiAuthError(
-          402,
-          "INSUFFICIENT_BALANCE",
-          `رصيدكم لدى المزود غير كافٍ. الرصيد الحالي: ${currentBalance} والمطلوب: ${partnerPrice}.`
-        );
+        tx.set(db.collection("alwaadi_transactions").doc(), {
+          requestId: idempotencyKey,
+          type: "renewal",
+          partnerId: partner.id,
+          partnerName: partner.name,
+          cardNumber,
+          categoryId: approvedPkg.id,
+          categoryName: approvedPkg.label,
+          officialPrice,
+          partnerPrice,
+          balanceBefore: currentBalance,
+          balanceAfter: currentBalance,
+          status: "failed",
+          errorMessage: "رصيدكم غير كافٍ",
+          createdAt: new Date().toISOString(),
+        });
+        return { insufficientBalance: true };
       }
 
       const newBalance = Math.round((currentBalance - partnerPrice) * 100) / 100;
@@ -163,6 +188,17 @@ export async function POST(req: Request) {
 
       return { duplicate: false, balanceAfter: newBalance };
     });
+
+    if ((preCheck as any).insufficientBalance) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: "INSUFFICIENT_BALANCE",
+          message: "رصيدكم غير كافٍ",
+        },
+        { status: 402 }
+      );
+    }
 
     if (preCheck.duplicate) {
       const existing = preCheck.existing!;

@@ -50,6 +50,7 @@ interface TransactionItem {
   profit?: number;
   balanceAfter?: number;
   status: string;
+  errorMessage?: string;
   alwaadiRecordId?: number;
   createdAt: string;
 }
@@ -520,6 +521,8 @@ export default function AdminDashboard() {
                               ? "bg-emerald-500/20 text-emerald-300"
                               : t.status === "failed_refunded"
                               ? "bg-amber-500/20 text-amber-300"
+                              : t.status === "failed"
+                              ? "bg-red-500/20 text-red-300"
                               : "bg-purple-500/20 text-purple-300"
                           }`}
                         >
@@ -527,8 +530,15 @@ export default function AdminDashboard() {
                             ? "مكتمل"
                             : t.status === "failed_refunded"
                             ? "فشل واسترجاع"
+                            : t.status === "failed"
+                            ? "فاشل"
                             : t.status}
                         </span>
+                        {t.errorMessage && (
+                          <p className="text-[10px] text-red-300/80 mt-1 max-w-[200px] truncate" title={t.errorMessage}>
+                            {t.errorMessage}
+                          </p>
+                        )}
                       </td>
                       <td className="p-4 text-purple-300/60 font-mono" dir="ltr">
                         {t.createdAt ? new Date(t.createdAt).toLocaleString("en-GB") : ""}

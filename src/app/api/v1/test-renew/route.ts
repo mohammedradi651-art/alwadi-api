@@ -48,7 +48,7 @@ export async function POST(req: Request) {
         {
           success: false,
           code: "INSUFFICIENT_BALANCE",
-          message: `رصيدكم غير كافٍ. الرصيد الحالي: ${partner.balance} والمطلوب: ${approvedPkg.apiPrice}.`,
+          message: "رصيدكم غير كافٍ",
         },
         { status: 402 }
       );
