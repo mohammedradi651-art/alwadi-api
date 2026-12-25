@@ -20,8 +20,10 @@ import {
   ArrowDownCircle,
   Trash2,
   Server,
-  Lock,
+  ExternalLink,
 } from "lucide-react";
+import Link from "next/link";
+import { ApiDocsView } from "@/components/ApiDocsView";
 
 interface Partner {
   id: string;
@@ -395,8 +397,8 @@ export default function AdminDashboard() {
                         </span>
                       </div>
                       <p className="text-xs text-purple-300/75 mt-1">
-                        اسم المستخدم: <span className="font-mono text-purple-200">{p.username}</span> • العمولة:{" "}
-                        <span className="text-fuchsia-300 font-bold">{p.commissionPercent}%</span>
+                        اسم المستخدم: <span className="font-mono text-purple-200">{p.username}</span> • التسعيرة:{" "}
+                        <span className="text-emerald-300 font-bold">الباقات المعتمدة (خصم 5%)</span>
                       </p>
                     </div>
                     <div className="text-left">
@@ -541,77 +543,18 @@ export default function AdminDashboard() {
 
         {/* Enterprise API Docs Tab */}
         {activeTab === "docs" && (
-          <div className="royal-glass rounded-3xl p-6 sm:p-8 space-y-6">
-            <div className="flex items-center gap-3 border-b border-purple-500/20 pb-4">
-              <Lock className="w-6 h-6 text-purple-400" />
-              <div>
-                <h2 className="text-xl font-black text-white">توثيق الربط البرمجي للشركات (HMAC-SHA256)</h2>
-                <p className="text-xs text-purple-200/70">
-                  توثيق أمني متكامل: مفتاح API + توقيع رقمي HMAC-SHA256 + منع إعادة الإرسال + Idempotency
-                </p>
-              </div>
+          <div className="space-y-4">
+            <div className="flex justify-end">
+              <Link
+                href="/docs"
+                target="_blank"
+                className="px-4 py-2 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/30 text-purple-200 text-xs font-black flex items-center gap-1.5"
+              >
+                <ExternalLink className="w-4 h-4" />
+                فتح صفحة التوثيق العامة (/docs) للمشاركة مع المبرمجين
+              </Link>
             </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-              <div className="bg-black/35 p-4 rounded-2xl border border-purple-500/20 space-y-2">
-                <h3 className="font-black text-purple-300 text-sm">الهيدرات المطلوبة في كل طلب</h3>
-                <ul className="space-y-1.5 font-mono text-purple-100/90" dir="ltr">
-                  <li>X-API-Key: alw_live_...</li>
-                  <li>X-Timestamp: Unix seconds (within ±300s)</li>
-                  <li>X-Signature: HMAC_SHA256(apiSecret, payload)</li>
-                  <li>X-Idempotency-Key: unique-request-id (للتجديد)</li>
-                </ul>
-              </div>
-              <div className="bg-black/35 p-4 rounded-2xl border border-purple-500/20 space-y-2">
-                <h3 className="font-black text-purple-300 text-sm">معادلة التوقيع الرقمي (Payload)</h3>
-                <p className="font-mono text-emerald-300 bg-black/50 p-3 rounded-xl" dir="ltr">
-                  {`\${timestamp}.\${METHOD}.\${pathname}.\${rawBody}`}
-                </p>
-                <p className="text-purple-200/70">
-                  مثال لطلب GET: ضع <code>rawBody</code> فارغاً <code>&quot;&quot;</code>.
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-3 text-xs">
-              <h3 className="font-black text-white text-sm">نقاط النهاية المتاحة (Endpoints)</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono" dir="ltr">
-                <div className="bg-purple-950/50 p-3.5 rounded-xl border border-purple-500/20">
-                  <span className="text-emerald-400 font-bold">POST</span> /api/v1/lookup
-                  <p className="text-purple-200/60 mt-1">{`{ "cardNumber": "10387" }`}</p>
-                </div>
-                <div className="bg-purple-950/50 p-3.5 rounded-xl border border-purple-500/20">
-                  <span className="text-emerald-400 font-bold">POST</span> /api/v1/renew
-                  <p className="text-purple-200/60 mt-1">{`{ "cardNumber": "10387", "categoryId": 1, "requestId": "..." }`}</p>
-                </div>
-                <div className="bg-purple-950/50 p-3.5 rounded-xl border border-purple-500/20">
-                  <span className="text-sky-400 font-bold">GET</span> /api/v1/packages
-                </div>
-                <div className="bg-purple-950/50 p-3.5 rounded-xl border border-purple-500/20">
-                  <span className="text-sky-400 font-bold">GET</span> /api/v1/balance
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <h3 className="font-black text-white text-sm">مثال التوقيع في Node.js / Dart</h3>
-              <pre className="bg-black/60 p-4 rounded-2xl border border-purple-500/20 text-xs font-mono text-purple-100 overflow-x-auto" dir="ltr">{`const crypto = require('crypto');
-const timestamp = Math.floor(Date.now() / 1000).toString();
-const body = JSON.stringify({ cardNumber: '10387' });
-const payload = \`\${timestamp}.POST./api/v1/lookup.\${body}\`;
-const signature = crypto.createHmac('sha256', API_SECRET).update(payload).digest('hex');
-
-fetch('https://YOUR-DOMAIN.vercel.app/api/v1/lookup', {
-  method: 'POST',
-  headers: {
-    'Content-Type': 'application/json',
-    'X-API-Key': API_KEY,
-    'X-Timestamp': timestamp,
-    'X-Signature': signature,
-  },
-  body
-});`}</pre>
-            </div>
+            <ApiDocsView />
           </div>
         )}
       </main>
@@ -654,28 +597,15 @@ fetch('https://YOUR-DOMAIN.vercel.app/api/v1/lookup', {
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-purple-200 font-bold block mb-1">الرصيد الافتتاحي</label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={newBalance}
-                    onChange={(e) => setNewBalance(e.target.value)}
-                    className="w-full h-11 rounded-xl bg-black/40 border border-purple-500/30 px-3.5 text-white"
-                  />
-                </div>
-                <div>
-                  <label className="text-purple-200 font-bold block mb-1">نسبة ربحك (%)</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0"
-                    value={newCommission}
-                    onChange={(e) => setNewCommission(e.target.value)}
-                    className="w-full h-11 rounded-xl bg-black/40 border border-purple-500/30 px-3.5 text-white"
-                  />
-                </div>
+              <div>
+                <label className="text-purple-200 font-bold block mb-1">الرصيد الافتتاحي (ريال)</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={newBalance}
+                  onChange={(e) => setNewBalance(e.target.value)}
+                  className="w-full h-11 rounded-xl bg-black/40 border border-purple-500/30 px-3.5 text-white"
+                />
               </div>
               <div>
                 <label className="text-purple-200 font-bold block mb-1">

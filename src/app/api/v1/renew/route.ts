@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { callAlwaadiKw, renewAlwaadiCard } from "@/lib/alwaadiRpc";
+import { lookupAlwaadiCard, renewAlwaadiCard } from "@/lib/alwaadiRpc";
 import { getDb } from "@/lib/firebaseAdmin";
+import { getApprovedPackage } from "@/lib/packages";
 import { ApiAuthError, authenticatePartnerRequest } from "@/lib/partnerAuth";
 import { FieldValue } from "firebase-admin/firestore";
 
@@ -22,21 +23,77 @@ export async function POST(req: Request) {
       );
     }
 
-    const cardNumber = String(body.cardNumber || "").trim();
+    const cardNumber = String(body.cardNumber || body.number || "").trim();
     const categoryId = Number(body.categoryId || body.packageId || 0);
     const mobile = body.mobile ? String(body.mobile).trim() : undefined;
+    const isTestMode = body.testMode === true || body.action === "test_renew";
     const idempotencyKey =
       req.headers.get("x-idempotency-key")?.trim() || String(body.requestId || "").trim();
 
-    if (!cardNumber || !Number.isInteger(categoryId) || categoryId <= 0) {
+    if (!cardNumber) {
+      return NextResponse.json(
+        { success: false, code: "MISSING_CARD_NUMBER", message: "رقم الكرت (cardNumber) مطلوب." },
+        { status: 400 }
+      );
+    }
+
+    // Strict package whitelist check (only 1, 3, 7, 9 are allowed)
+    const approvedPkg = getApprovedPackage(categoryId);
+    if (!approvedPkg) {
       return NextResponse.json(
         {
           success: false,
-          code: "INVALID_INPUT",
-          message: "cardNumber and valid categoryId are required.",
+          code: "INVALID_PACKAGE",
+          message: "كود الباقة غير معتمد. الأكواد المسموحة فقط: 1، 3، 7، 9.",
         },
         { status: 400 }
       );
+    }
+
+    const partnerPrice = approvedPkg.apiPrice;
+    const officialPrice = approvedPkg.officialPrice;
+
+    // Safe test mode: verifies auth, balance, and card without executing renewal or keeping deduction
+    if (isTestMode) {
+      if (partner.balance < partnerPrice) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: "INSUFFICIENT_BALANCE",
+            message: `رصيدكم لدى المزود غير كافٍ. الرصيد الحالي: ${partner.balance} والمطلوب: ${partnerPrice}.`,
+          },
+          { status: 402 }
+        );
+      }
+
+      const sub = await lookupAlwaadiCard(cardNumber);
+      if (!sub) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: "CARD_NOT_FOUND",
+            message: `رقم الكرت ${cardNumber} غير موجود في منظومة الوادي.`,
+          },
+          { status: 404 }
+        );
+      }
+
+      return NextResponse.json({
+        success: true,
+        code: "ALW_TEST_SUCCESS",
+        mode: "test",
+        message: "تم اختبار العملية بنجاح (لم يتم خصم رصيد فعلي أو تفعيل الكرت).",
+        data: {
+          cardNumber: sub.cardNumber,
+          subscriberId: sub.subscriberId,
+          subscriberName: sub.name,
+          packageId: approvedPkg.id,
+          packageName: approvedPkg.label,
+          officialPrice,
+          chargedAmount: partnerPrice,
+          currentBalance: partner.balance,
+        },
+      });
     }
 
     if (!idempotencyKey || idempotencyKey.length < 6) {
@@ -50,32 +107,12 @@ export async function POST(req: Request) {
       );
     }
 
-    // 1. Fetch official category price from Alwaadi before reserving balance
-    const catRows = await callAlwaadiKw<any[]>(
-      "renewal.categories",
-      "search_read",
-      [[["id", "=", categoryId]]],
-      { limit: 1, fields: ["id", "name", "price", "is_active"] }
-    );
-
-    if (!Array.isArray(catRows) || catRows.length === 0) {
-      return NextResponse.json(
-        { success: false, code: "PACKAGE_NOT_FOUND", message: "فئة التجديد غير موجودة." },
-        { status: 404 }
-      );
-    }
-
-    const cat = catRows[0];
-    const upstreamCost = Number(cat.price || 0);
-    const profit = Math.round(upstreamCost * (partner.commissionPercent / 100) * 100) / 100;
-    const partnerPrice = Math.round((upstreamCost + profit) * 100) / 100;
-
     const db = getDb();
     const partnerRef = db.collection("alwaadi_partners").doc(partner.id);
     const idemDocId = `${partner.id}_${idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
     const txRef = db.collection("alwaadi_transactions").doc(idemDocId);
 
-    // 2. Atomic Firestore transaction: check idempotency + verify balance + reserve funds
+    // Atomic Firestore transaction: idempotency + balance check + reserve funds
     const preCheck = await db.runTransaction(async (tx) => {
       const [partnerSnap, existingTxSnap] = await Promise.all([tx.get(partnerRef), tx.get(txRef)]);
 
@@ -114,11 +151,10 @@ export async function POST(req: Request) {
         partnerId: partner.id,
         partnerName: partner.name,
         cardNumber,
-        categoryId,
-        categoryName: String(cat.name || ""),
-        upstreamCost,
+        categoryId: approvedPkg.id,
+        categoryName: approvedPkg.label,
+        officialPrice,
         partnerPrice,
-        profit,
         balanceBefore: currentBalance,
         balanceAfter: newBalance,
         status: "processing",
@@ -132,15 +168,16 @@ export async function POST(req: Request) {
       const existing = preCheck.existing!;
       return NextResponse.json({
         success: existing.status === "completed",
+        code: existing.status === "completed" ? "ALW_SUCCESS" : "ALW_FAILED",
         idempotentReplay: true,
         status: existing.status,
         data: existing,
       });
     }
 
-    // 3. Execute renewal upstream on Alwaadi
+    // Execute renewal upstream on Alwaadi
     try {
-      const renewal = await renewAlwaadiCard(cardNumber, categoryId, mobile);
+      const renewal = await renewAlwaadiCard(cardNumber, approvedPkg.id, mobile);
 
       await db.runTransaction(async (tx) => {
         tx.update(txRef, {
@@ -160,13 +197,21 @@ export async function POST(req: Request) {
 
       return NextResponse.json({
         success: true,
+        code: "ALW_SUCCESS",
+        message: "تم التجديد بنجاح وخصم المبلغ من رصيدكم.",
         transactionId: idemDocId,
         balanceAfter: preCheck.balanceAfter,
         chargedAmount: partnerPrice,
-        data: renewal,
+        data: {
+          ...renewal,
+          packageId: approvedPkg.id,
+          packageName: approvedPkg.label,
+          officialPrice,
+          chargedAmount: partnerPrice,
+        },
       });
     } catch (upstreamErr: any) {
-      // 4. Atomic refund if upstream renewal fails
+      // Atomic refund if upstream renewal fails
       await db.runTransaction(async (tx) => {
         const pSnap = await tx.get(partnerRef);
         const curBal = Number(pSnap.data()?.balance || 0);
