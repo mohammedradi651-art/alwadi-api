@@ -210,45 +210,64 @@ export async function getAlwaadiPackages() {
   }));
 }
 
-export async function renewAlwaadiCard(cardNumber: string, categoryId: number, mobileInput?: string) {
-  const [subRows, catRows] = await Promise.all([
-    callAlwaadiKw<any[]>(
-      "subscribers",
-      "search_read",
-      [[["num_card", "=", cardNumber]]],
-      { limit: 1, fields: ["id", "name", "num_card", "mobile", "expiry_date"] }
-    ),
-    callAlwaadiKw<any[]>(
-      "renewal.categories",
-      "search_read",
-      [[["id", "=", categoryId]]],
-      { limit: 1, fields: ["id", "name", "price", "is_active"] }
-    ),
-  ]);
+let cachedDefaults: { data: Record<string, any>; fetchedAt: number } | null = null;
 
-  if (!Array.isArray(subRows) || subRows.length === 0) {
-    throw new Error(`رقم الكرت ${cardNumber} غير موجود في منظومة الوادي.`);
+async function getCachedRenewalDefaults(): Promise<Record<string, any>> {
+  const now = Date.now();
+  if (cachedDefaults && now - cachedDefaults.fetchedAt < 30 * 60 * 1000) {
+    return cachedDefaults.data;
   }
-  if (!Array.isArray(catRows) || catRows.length === 0) {
-    throw new Error("فئة التجديد المختارة غير متوفرة حالياً.");
-  }
-
-  const sub = subRows[0];
-  const cat = catRows[0];
-  const rawMobile = mobileInput?.trim() || (sub.mobile && sub.mobile !== false ? String(sub.mobile).trim() : "");
-  const digitsMobile = rawMobile.replace(/\D/g, "");
-  const validMobile = /^7\d{8}$/.test(digitsMobile) ? digitsMobile : "";
-
   const defaults = await callAlwaadiKw<Record<string, any>>(
     "renewal.proces",
     "default_get",
     [["sales_centers", "sales_centers_email", "renewal_proces_date", "payment_type"]]
   );
+  const data = defaults || {};
+  cachedDefaults = { data, fetchedAt: now };
+  return data;
+}
+
+export async function renewAlwaadiCard(
+  cardNumber: string,
+  categoryId: number,
+  officialPrice: number,
+  categoryLabel: string,
+  mobileInput?: string,
+  knownSubscriberId?: number,
+  knownSubscriberName?: string
+) {
+  let subscriberId = knownSubscriberId && knownSubscriberId > 0 ? knownSubscriberId : 0;
+  let subscriberName = knownSubscriberName?.trim() || "";
+  let fallbackMobile = "";
+  let currentExpiry = "";
+
+  if (!subscriberId) {
+    const subRows = await callAlwaadiKw<any[]>(
+      "subscribers",
+      "search_read",
+      [[["num_card", "=", cardNumber]]],
+      { limit: 1, fields: ["id", "name", "num_card", "mobile", "expiry_date"] }
+    );
+    if (!Array.isArray(subRows) || subRows.length === 0) {
+      throw new Error(`رقم الكرت ${cardNumber} غير موجود في منظومة الوادي.`);
+    }
+    const sub = subRows[0];
+    subscriberId = sub.id as number;
+    subscriberName = String(sub.name || "").trim();
+    fallbackMobile = sub.mobile && sub.mobile !== false ? String(sub.mobile).trim() : "";
+    currentExpiry = String(sub.expiry_date || "").trim();
+  }
+
+  const rawMobile = mobileInput?.trim() || fallbackMobile;
+  const digitsMobile = rawMobile.replace(/\D/g, "");
+  const validMobile = /^7\d{8}$/.test(digitsMobile) ? digitsMobile : "";
+
+  const defaults = await getCachedRenewalDefaults();
 
   const payload: Record<string, any> = {
-    subscriber: sub.id,
-    renewal_categories: cat.id,
-    price: cat.price,
+    subscriber: subscriberId,
+    renewal_categories: categoryId,
+    price: officialPrice,
     mobile: validMobile || false,
     payment_type: defaults?.payment_type || "cash",
   };
@@ -262,23 +281,15 @@ export async function renewAlwaadiCard(cardNumber: string, categoryId: number, m
 
   await callAlwaadiKw("renewal.proces", "create_other", [[recordId]]).catch(() => null);
 
-  const created = await callAlwaadiKw<any[]>(
-    "renewal.proces",
-    "read",
-    [[recordId]],
-    { fields: ["expiry_date", "remaining_days", "price"] }
-  ).catch(() => []);
-
-  const rec = created?.[0] || {};
   return {
     alwaadiRecordId: recordId,
-    subscriberId: sub.id as number,
-    subscriberName: String(sub.name || "").trim(),
-    cardNumber: String(sub.num_card || cardNumber).trim(),
-    categoryId: cat.id as number,
-    categoryName: String(cat.name || "").trim(),
-    upstreamCost: Number(cat.price || 0),
-    newExpiryDate: String(rec.expiry_date || sub.expiry_date || "").trim(),
-    daysLeft: typeof rec.remaining_days === "number" ? rec.remaining_days : null,
+    subscriberId,
+    subscriberName,
+    cardNumber,
+    categoryId,
+    categoryName: categoryLabel,
+    upstreamCost: officialPrice,
+    newExpiryDate: currentExpiry,
+    daysLeft: null,
   };
 }

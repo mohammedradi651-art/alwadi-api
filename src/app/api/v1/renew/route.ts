@@ -26,6 +26,8 @@ export async function POST(req: Request) {
     const cardNumber = String(body.cardNumber || body.number || "").trim();
     const categoryId = Number(body.categoryId || body.packageId || 0);
     const mobile = body.mobile ? String(body.mobile).trim() : undefined;
+    const subscriberIdInput = Number(body.subscriberId || 0) || undefined;
+    const subscriberNameInput = body.subscriberName ? String(body.subscriberName).trim() : undefined;
     const isTestMode = body.testMode === true || body.action === "test_renew";
     const idempotencyKey =
       req.headers.get("x-idempotency-key")?.trim() || String(body.requestId || "").trim();
@@ -213,7 +215,15 @@ export async function POST(req: Request) {
 
     // Execute renewal upstream on Alwaadi
     try {
-      const renewal = await renewAlwaadiCard(cardNumber, approvedPkg.id, mobile);
+      const renewal = await renewAlwaadiCard(
+        cardNumber,
+        approvedPkg.id,
+        officialPrice,
+        approvedPkg.label,
+        mobile,
+        subscriberIdInput,
+        subscriberNameInput
+      );
 
       await db.runTransaction(async (tx) => {
         tx.update(txRef, {
